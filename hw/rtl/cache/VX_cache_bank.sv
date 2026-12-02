@@ -47,6 +47,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter RSP_WSEL_OFFS     = 0,
     parameter RSP_WSEL_STRIDE   = 0,
     parameter MERGE_GROUP       = 0,        // read-merge group: the tag's low bits mark the merged ports (0: none)
+    parameter WAY_MASK_ENABLE   = 0,
+    parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
     parameter MSHR_ADDR_WIDTH   = `LOG2UP(MSHR_SIZE),
     parameter MEM_TAG_WIDTH     = UUID_WIDTH + MSHR_ADDR_WIDTH,
     parameter REQ_SEL_WIDTH     = `UP(`CS_REQ_SEL_BITS),
@@ -583,7 +585,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // ========================================================================
     // S0 lookup: replacement + tags + way-encode + MSHR allocate
     // ========================================================================
-    wire [`CS_WAY_SEL_WIDTH-1:0] victim_way;
+    wire [`CS_WAY_SEL_WIDTH-1:0] victim_way_raw;
+    reg [`CS_WAY_SEL_WIDTH-1:0] victim_way;
     wire [NUM_WAYS-1:0] tag_matches_st0;
     wire [NUM_WAYS-1:0] line_present_st0;
     wire [`CS_WAY_SEL_WIDTH-1:0] hit_idx_st0;
@@ -619,6 +622,25 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // victim decode is early (replacement state is registered), and
     // line_present_st0 is one-hot by the tag-array invariant, so this selects
     // the exact way the binary path did.
+    localparam [((1 << CORE_ID_WIDTH)-1):0] WORLD_SECURE_CORE_MASK = `VX_CFG_SECURE_CORE_MASK;
+    wire [CORE_ID_WIDTH-1:0] req_core_id_st0 = st0.req.tag[UUID_WIDTH-1 -: CORE_ID_WIDTH];
+    wire core_is_secure_st0 = `VX_CFG_TWO_WORLD_ENABLED && WORLD_SECURE_CORE_MASK[req_core_id_st0];
+    wire [NUM_WAYS-1:0] allowed_ways_st0 = WAY_MASK_ENABLE
+                                          ? (core_is_secure_st0 ? SECURE_WAY_MASK : ~SECURE_WAY_MASK)
+                                          : {NUM_WAYS{1'b1}};
+    always @(*) begin
+        integer candidate;
+        victim_way = victim_way_raw;
+        for (integer i = 0; i < NUM_WAYS; ++i) begin
+            candidate = integer'(victim_way_raw) + i;
+            if (candidate >= NUM_WAYS)
+                candidate = candidate - NUM_WAYS;
+            if (allowed_ways_st0[candidate]) begin
+                victim_way = `CS_WAY_SEL_WIDTH'(candidate);
+                break;
+            end
+        end
+    end
     wire [NUM_WAYS-1:0] victim_way_oh = NUM_WAYS'(1'b1) << victim_way;
     wire [NUM_WAYS-1:0] fill_way_oh_st0 = line_present_any_st0 ? line_present_st0 : victim_way_oh;
 
@@ -642,7 +664,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .repl_valid   (do_fill_st0 && ~st0.req.is_passthru_fill && ~refetch_first_st0 && ~line_present_any_st0 && ~pipe_stall),
         .repl_line    (line_idx_st0),
         .repl_line_n  (sel_req.req.addr[`CS_LINE_SEL_BITS-1:0]),
-        .repl_way     (victim_way)
+        .repl_way     (victim_way_raw)
     );
 
     wire creq_hit_order_hazard_st0;

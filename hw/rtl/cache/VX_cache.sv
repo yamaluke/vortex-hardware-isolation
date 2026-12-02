@@ -65,6 +65,9 @@ module VX_cache import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // merge same-word reads within groups of this many adjacent ports (0: off)
     parameter READ_MERGE_LINE       = 0,      // merge any reads of the same line instead, each port keeping its own tag and word
 
+    parameter WAY_MASK_ENABLE       = 0,
+    parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
+
     parameter AMO_ENABLE            = 0       // synthesize atomic-op logic in the banks
  ) (
 `ifdef PERF_ENABLE
@@ -84,6 +87,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     `STATIC_ASSERT(!WRITE_AROUND || WRITEBACK, ("invalid parameter: write-around requires a write-back cache"))
     `STATIC_ASSERT(NUM_BANKS >= MEM_PORTS, ("invalid parameter: number of banks must be greater or equal to number of memory ports"))
     `STATIC_ASSERT(!BANK_HASH || NUM_BANKS <= 256, ("invalid parameter: bank hash supports up to 256 banks"))
+    `STATIC_ASSERT(!WAY_MASK_ENABLE || ((|SECURE_WAY_MASK) && (|~SECURE_WAY_MASK)),
+        ("way masking requires at least one way in each world"))
     // any number of ways, but a power-of-two number of sets that fills the size
     `STATIC_ASSERT(`IS_POW2(`CS_LINES_PER_BANK) && (CACHE_SIZE == (`CS_LINES_PER_BANK * LINE_SIZE * NUM_WAYS * NUM_BANKS)),
         ("invalid parameter: size %0d is not a power-of-two number of sets of %0d ways of %0d-byte lines in %0d banks", CACHE_SIZE, NUM_WAYS, LINE_SIZE, NUM_BANKS))
@@ -606,6 +611,8 @@ module VX_cache import VX_gpu_pkg::*; #(
             .RSP_WORDS    (RSP_WORDS),
             .RSP_WSEL_OFFS (DO_READ_MERGE ? MERGE_GROUP : 0),
             .RSP_WSEL_STRIDE (SLOT_WIDTH),
+            .WAY_MASK_ENABLE (WAY_MASK_ENABLE),
+            .SECURE_WAY_MASK (SECURE_WAY_MASK),
             .CORE_OUT_BUF (CORE_RSP_BUF_ENABLE ? 3 : 0),
             .MEM_OUT_BUF  (MEM_REQ_BUF_ENABLE ? 3 : 0),
             .IS_LLC       (IS_LLC),

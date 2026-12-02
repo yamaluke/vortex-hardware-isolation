@@ -1396,6 +1396,19 @@ private:
       if (config_.repl_policy == Cache::FIFO) {
         line_id = repl_id;
       }
+      if (config_.way_mask_enable) {
+        constexpr uint32_t kCoreShift = log2ceil(VX_CFG_NUM_WARPS) + log2ceil(VX_CFG_NUM_THREADS);
+        const uint32_t core_id = bank_req.hart_id >> kCoreShift;
+        const bool secure = ((uint64_t(VX_CFG_SECURE_CORE_MASK) >> core_id) & 1) != 0;
+        const uint64_t allowed = secure ? config_.secure_way_mask : ~config_.secure_way_mask;
+        for (uint32_t i = 0; i < set.lines.size(); ++i) {
+          uint32_t candidate = (uint32_t(line_id) + i) % set.lines.size();
+          if ((allowed >> candidate) & 1) {
+            line_id = candidate;
+            break;
+          }
+        }
+      }
       auto &victim_line = set.lines.at(line_id);
 
       // Count the victim's dirty sectors; the egress queue must accept all

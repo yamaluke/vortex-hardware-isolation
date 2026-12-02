@@ -176,6 +176,8 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         .PASSTHRU       (!`VX_CFG_L3_ENABLED),
         .IS_LLC         (L3_IS_LLC),
         .SHARED_LLC     (L3_SHARED_LLC),
+        .WAY_MASK_ENABLE (`VX_CFG_CACHE_WAY_MASK_ENABLED),
+        .SECURE_WAY_MASK (`VX_CFG_SECURE_L3_WAY_MASK),
         .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
     ) l3cache (
         .clk            (clk),

@@ -112,6 +112,9 @@ public:
         false,                         // acquire forward
         false,                         // line merging
         true,                          // core-request skid
+        false,                         // set hash
+        VX_CFG_CACHE_WAY_MASK_ENABLED != 0,
+        VX_CFG_SECURE_L2_WAY_MASK,
       });
     }
 

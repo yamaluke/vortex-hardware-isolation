@@ -69,6 +69,9 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
 
+    parameter WAY_MASK_ENABLE       = 0,
+    parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
+
     parameter AMO_ENABLE            = 0       // Enable atomic operations in cache banks.
  ) (
 
@@ -175,6 +178,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .SET_HASH     (SET_HASH),
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
+            .WAY_MASK_ENABLE (WAY_MASK_ENABLE),
+            .SECURE_WAY_MASK (SECURE_WAY_MASK),
             .AMO_ENABLE   (AMO_ENABLE)
         ) cache (
             .clk            (clk),

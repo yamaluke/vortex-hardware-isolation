@@ -126,6 +126,13 @@ ProcessorImpl::ProcessorImpl()
       0,                               // read_merge
       CP_ON_L3 != 0,                   // write_around
       VX_CFG_L3_MRSQ_SIZE != 0,        // memory-response queue
+      false,                           // memory-response slice
+      false,                           // acquire forward
+      false,                           // line merging
+      false,                           // core-request skid
+      false,                           // set hash
+      VX_CFG_CACHE_WAY_MASK_ENABLED != 0,
+      VX_CFG_SECURE_L3_WAY_MASK,
       }
     );
   }
