@@ -115,6 +115,8 @@ public:
         false,                         // set hash
         VX_CFG_CACHE_WAY_MASK_ENABLED != 0,
         VX_CFG_SECURE_L2_WAY_MASK,
+        VX_CFG_MSHR_QUOTA_ENABLED != 0,
+        VX_CFG_SECURE_L2_MSHR_RESERVATION,
       });
     }
 

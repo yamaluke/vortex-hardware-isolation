@@ -49,6 +49,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter MERGE_GROUP       = 0,        // read-merge group: the tag's low bits mark the merged ports (0: none)
     parameter WAY_MASK_ENABLE   = 0,
     parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
+    parameter MSHR_QUOTA_ENABLE = 0,
+    parameter SECURE_MSHR_RESERVATION = 0,
     parameter MSHR_ADDR_WIDTH   = `LOG2UP(MSHR_SIZE),
     parameter MEM_TAG_WIDTH     = UUID_WIDTH + MSHR_ADDR_WIDTH,
     parameter REQ_SEL_WIDTH     = `UP(`CS_REQ_SEL_BITS),
@@ -184,7 +186,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // ------------------------------------------------------------------------
     // Shared signals
     // ------------------------------------------------------------------------
-    wire crsp_queue_stall, mshr_alm_full;
+    wire crsp_queue_stall, mshr_alm_full, mshr_normal_alm_full;
     wire mshr_allocate_st0;
     (* max_fanout = 64 *) wire pipe_stall;
     // Authoritative "no entry held", straight off the MSHR's valid mask. The
@@ -443,7 +445,12 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // slot is room enough.
     wire   lazyq_wb_block = lazyq_alm_full && (pipe_inflight || lazyq_full);
     wire   amo_wb_alm_full = mreq_queue_alm_full || lazyq_wb_block || replay_block;
-    assign core_req_ready = creq_grant && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
+    localparam [((1 << CORE_ID_WIDTH)-1):0] WORLD_SECURE_CORE_MASK = `VX_CFG_SECURE_CORE_MASK;
+    wire [CORE_ID_WIDTH-1:0] core_req_core_id = core_req_tag[UUID_WIDTH-1 -: CORE_ID_WIDTH];
+    wire core_req_is_secure = `VX_CFG_TWO_WORLD_ENABLED && WORLD_SECURE_CORE_MASK[core_req_core_id];
+    wire mshr_quota_block = MSHR_QUOTA_ENABLE && `VX_CFG_TWO_WORLD_ENABLED
+                         && ~core_req_is_secure && mshr_normal_alm_full;
+    assign core_req_ready = creq_grant && ~creq_alm_full && ~mshr_alm_full && ~mshr_quota_block && ~pipe_stall
                          && ~amo_commit_busy && ~req_input_defer;
 
     wire init_fire    = init_valid;
@@ -457,7 +464,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // writeback never races the chain update.
     wire amo_wb_fire   = amo_wb_path && creq_grant && ~amo_wb_alm_full && ~mshr_alm_full && ~pipe_stall;
     wire core_req_fire = ((amo_creq_path && ~creq_alm_full) || (amo_wb_path && ~amo_wb_alm_full))
-                       && creq_grant && ~mshr_alm_full && ~pipe_stall;
+                       && creq_grant && ~mshr_alm_full && ~mshr_quota_block && ~pipe_stall;
 
     wire [MSHR_ADDR_WIDTH-1:0] mem_rsp_id = mem_rsp_tag[MSHR_ADDR_WIDTH-1:0];
     wire [MSHR_ADDR_WIDTH-1:0] fill_id    = lazy_sel ? lazyq_id : mem_rsp_id;
@@ -622,7 +629,6 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // victim decode is early (replacement state is registered), and
     // line_present_st0 is one-hot by the tag-array invariant, so this selects
     // the exact way the binary path did.
-    localparam [((1 << CORE_ID_WIDTH)-1):0] WORLD_SECURE_CORE_MASK = `VX_CFG_SECURE_CORE_MASK;
     wire [CORE_ID_WIDTH-1:0] req_core_id_st0 = st0.req.tag[UUID_WIDTH-1 -: CORE_ID_WIDTH];
     wire core_is_secure_st0 = `VX_CFG_TWO_WORLD_ENABLED && WORLD_SECURE_CORE_MASK[req_core_id_st0];
     wire [NUM_WAYS-1:0] allowed_ways_st0 = WAY_MASK_ENABLE
@@ -1107,6 +1113,52 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (alm_full),
         `UNUSED_PIN (size)
     );
+
+    // Reserve capacity at admission, including requests still in the bank
+    // pipeline.  The request tag already carries its source core, so the
+    // replay tag identifies the original world's live MSHR entry as well.
+    wire replay_is_secure = `VX_CFG_TWO_WORLD_ENABLED
+                         && WORLD_SECURE_CORE_MASK[replay_tag[UUID_WIDTH-1 -: CORE_ID_WIDTH]];
+    wire st1_is_secure = `VX_CFG_TWO_WORLD_ENABLED
+                      && WORLD_SECURE_CORE_MASK[st1.req.tag[UUID_WIDTH-1 -: CORE_ID_WIDTH]];
+    wire normal_mshr_replay_dequeue = ((replay_fire && ~park_fire) || fwd_fire) && ~replay_is_secure;
+    wire normal_mshr_release = mshr_release_fire && ~st1_is_secure;
+    if (MSHR_QUOTA_ENABLE && `VX_CFG_TWO_WORLD_ENABLED && (SECURE_MSHR_RESERVATION < MSHR_SIZE)) begin : g_mshr_quota
+        localparam NORMAL_MSHR_SIZE = MSHR_SIZE - SECURE_MSHR_RESERVATION;
+        // A one-entry normal partition cannot have two normal releases in a
+        // cycle. Larger partitions use the two-source popcount.
+        wire [`CLOG2(NORMAL_MSHR_SIZE + 1)-1:0] normal_mshr_dequeue;
+        if (NORMAL_MSHR_SIZE == 1) begin : g_one_normal_mshr
+            assign normal_mshr_dequeue = normal_mshr_replay_dequeue || normal_mshr_release;
+        end else begin : g_many_normal_mshrs
+            wire [1:0] normal_mshr_dequeue_pop;
+            `POP_COUNT(normal_mshr_dequeue_pop, {normal_mshr_replay_dequeue, normal_mshr_release});
+            assign normal_mshr_dequeue = `CLOG2(NORMAL_MSHR_SIZE + 1)'(normal_mshr_dequeue_pop);
+        end
+        VX_pending_size #(
+            .SIZE  (NORMAL_MSHR_SIZE),
+            // A one-entry normal partition cannot drain two normal entries;
+            // larger partitions retain the two-event release/dequeue count.
+            .DECRW (`CLOG2(NORMAL_MSHR_SIZE + 1))
+        ) mshr_normal_pending_size (
+            .clk   (clk),
+            .reset (reset),
+            .incr  (core_req_fire && ~core_req_is_secure),
+            .decr  (normal_mshr_dequeue),
+            `UNUSED_PIN (empty),
+            `UNUSED_PIN (alm_empty),
+            .full  (mshr_normal_alm_full),
+            `UNUSED_PIN (alm_full),
+            `UNUSED_PIN (size)
+        );
+    end else if (MSHR_QUOTA_ENABLE && `VX_CFG_TWO_WORLD_ENABLED) begin : g_all_secure_mshr_quota
+        // A full secure reservation leaves no normal admission capacity.
+        assign mshr_normal_alm_full = 1'b1;
+        `UNUSED_VAR ({normal_mshr_replay_dequeue, normal_mshr_release})
+    end else begin : g_no_mshr_quota
+        assign mshr_normal_alm_full = 1'b0;
+        `UNUSED_VAR ({normal_mshr_replay_dequeue, normal_mshr_release, core_req_is_secure})
+    end
 
     VX_cache_mshr #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),

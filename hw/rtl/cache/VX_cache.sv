@@ -67,6 +67,8 @@ module VX_cache import VX_gpu_pkg::*; #(
 
     parameter WAY_MASK_ENABLE       = 0,
     parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
+    parameter MSHR_QUOTA_ENABLE     = 0,
+    parameter SECURE_MSHR_RESERVATION = 0,
 
     parameter AMO_ENABLE            = 0       // synthesize atomic-op logic in the banks
  ) (
@@ -89,6 +91,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     `STATIC_ASSERT(!BANK_HASH || NUM_BANKS <= 256, ("invalid parameter: bank hash supports up to 256 banks"))
     `STATIC_ASSERT(!WAY_MASK_ENABLE || ((|SECURE_WAY_MASK) && (|~SECURE_WAY_MASK)),
         ("way masking requires at least one way in each world"))
+    `STATIC_ASSERT(!MSHR_QUOTA_ENABLE || ((SECURE_MSHR_RESERVATION > 0) && (SECURE_MSHR_RESERVATION <= MSHR_SIZE)),
+        ("MSHR reservation must be between one and the per-bank MSHR size"))
     // any number of ways, but a power-of-two number of sets that fills the size
     `STATIC_ASSERT(`IS_POW2(`CS_LINES_PER_BANK) && (CACHE_SIZE == (`CS_LINES_PER_BANK * LINE_SIZE * NUM_WAYS * NUM_BANKS)),
         ("invalid parameter: size %0d is not a power-of-two number of sets of %0d ways of %0d-byte lines in %0d banks", CACHE_SIZE, NUM_WAYS, LINE_SIZE, NUM_BANKS))
@@ -613,6 +617,8 @@ module VX_cache import VX_gpu_pkg::*; #(
             .RSP_WSEL_STRIDE (SLOT_WIDTH),
             .WAY_MASK_ENABLE (WAY_MASK_ENABLE),
             .SECURE_WAY_MASK (SECURE_WAY_MASK),
+            .MSHR_QUOTA_ENABLE (MSHR_QUOTA_ENABLE),
+            .SECURE_MSHR_RESERVATION (SECURE_MSHR_RESERVATION),
             .CORE_OUT_BUF (CORE_RSP_BUF_ENABLE ? 3 : 0),
             .MEM_OUT_BUF  (MEM_REQ_BUF_ENABLE ? 3 : 0),
             .IS_LLC       (IS_LLC),

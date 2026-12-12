@@ -259,6 +259,8 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .BANK_HASH      (`VX_CFG_L2_BANK_HASH),
         .WAY_MASK_ENABLE (`VX_CFG_CACHE_WAY_MASK_ENABLED),
         .SECURE_WAY_MASK (`VX_CFG_SECURE_L2_WAY_MASK),
+        .MSHR_QUOTA_ENABLE (`VX_CFG_MSHR_QUOTA_ENABLED),
+        .SECURE_MSHR_RESERVATION (`VX_CFG_SECURE_L2_MSHR_RESERVATION),
         .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
     ) l2cache (
         .clk            (clk),

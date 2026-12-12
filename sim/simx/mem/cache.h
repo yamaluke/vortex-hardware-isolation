@@ -58,6 +58,8 @@ public:
 		bool    set_hash = false;      // hashed set index
 		bool    way_mask_enable = false; // restrict fills to each world's ways
 		uint64_t secure_way_mask = 0;   // secure-world way bits
+		bool    mshr_quota_enable = false; // reserve MSHR entries for secure-world requests
+		uint16_t secure_mshr_reservation = 0; // per-bank secure reservation
 	};
 
 	struct PerfStats {

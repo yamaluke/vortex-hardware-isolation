@@ -71,6 +71,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 
     parameter WAY_MASK_ENABLE       = 0,
     parameter [NUM_WAYS-1:0] SECURE_WAY_MASK = '0,
+    parameter MSHR_QUOTA_ENABLE     = 0,
+    parameter SECURE_MSHR_RESERVATION = 0,
 
     parameter AMO_ENABLE            = 0       // Enable atomic operations in cache banks.
  ) (
@@ -180,6 +182,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .WAY_MASK_ENABLE (WAY_MASK_ENABLE),
             .SECURE_WAY_MASK (SECURE_WAY_MASK),
+            .MSHR_QUOTA_ENABLE (MSHR_QUOTA_ENABLE),
+            .SECURE_MSHR_RESERVATION (SECURE_MSHR_RESERVATION),
             .AMO_ENABLE   (AMO_ENABLE)
         ) cache (
             .clk            (clk),

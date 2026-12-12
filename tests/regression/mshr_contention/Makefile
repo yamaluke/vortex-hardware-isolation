@@ -18,3 +18,12 @@ VX_HDRS := $(SRC_DIR)/common.h
 KERNEL_LIB := vortex2
 
 include ../common.mk
+
+# Keep the red-team regression as the default.  These targets rebuild the same
+# benchmark with a one-entry secure reservation in the two-entry attack bank.
+.PHONY: run-defense-simx run-defense-rtlsim
+run-defense-simx:
+	$(MAKE) CONFIGS="$(CONFIGS) -DVX_CFG_MSHR_QUOTA_ENABLE -DVX_CFG_SECURE_L2_MSHR_RESERVATION=1" run-simx
+
+run-defense-rtlsim:
+	$(MAKE) CONFIGS="$(CONFIGS) -DVX_CFG_MSHR_QUOTA_ENABLE -DVX_CFG_SECURE_L2_MSHR_RESERVATION=1" run-rtlsim

@@ -564,6 +564,21 @@ public:
     return size_;
   }
 
+  uint32_t normal_size() const {
+    uint32_t count = 0;
+    constexpr uint32_t kCoreShift = log2ceil(VX_CFG_NUM_WARPS) + log2ceil(VX_CFG_NUM_THREADS);
+    for (const auto& entry : entries_) {
+      if (entry.bank_req.type == bank_req_t::None)
+        continue;
+      const uint32_t core_id = entry.bank_req.hart_id >> kCoreShift;
+      const bool secure = VX_CFG_TWO_WORLD_ENABLED
+                       && (((uint64_t(VX_CFG_SECURE_CORE_MASK) >> core_id) & 1) != 0);
+      if (!secure)
+        ++count;
+    }
+    return count;
+  }
+
   bool empty() const {
     return (0 == size_);
   }
@@ -781,6 +796,13 @@ public:
     return (config.mem_rsp_slice && !config.nc_enable) ? (MEM_REQ_DELAY - 1) : MEM_REQ_DELAY;
   }
 
+  static bool isSecure(uint32_t hart_id) {
+    constexpr uint32_t kCoreShift = log2ceil(VX_CFG_NUM_WARPS) + log2ceil(VX_CFG_NUM_THREADS);
+    const uint32_t core_id = hart_id >> kCoreShift;
+    return VX_CFG_TWO_WORLD_ENABLED
+        && (((uint64_t(VX_CFG_SECURE_CORE_MASK) >> core_id) & 1) != 0);
+  }
+
   // Non-LLC AMO passthrough table capacity. Also partitions the memory-side
   // tag namespace and counts toward the response-sink credit on mem_rsp_in.
   static constexpr uint32_t AMO_PASSTHRU_CAP = 8;
@@ -810,6 +832,8 @@ public:
     // Lazy allocation leaves unfetched bytes in the line: only a write-back
     // LLC can hold them until a read merges or a writeback masks them out.
     assert(!config.lazy_fetch || (config.write_back && config.is_llc));
+    assert(!config.mshr_quota_enable || (config.secure_mshr_reservation > 0
+                                      && config.secure_mshr_reservation <= config.mshr_size));
     this->on_reset();
   }
 
@@ -874,6 +898,8 @@ protected:
     // perf_stats_ survives: the MPM counters run from device reset.
     pending_mshr_size_ = 0;
     mshr_occupancy_ = 0;
+    pending_normal_mshr_size_ = 0;
+    normal_mshr_occupancy_ = 0;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
     pending_read_reqs_ = 0;
@@ -930,6 +956,7 @@ protected:
     // MSHR occupancy is a registered count: slots a forward, replay or
     // release frees this tick admit a new request only from the next one.
     mshr_occupancy_ = mshr_.size() + pending_mshr_size_;
+    normal_mshr_occupancy_ = mshr_.normal_size() + pending_normal_mshr_size_;
 
     // Process next request at the head of the pipeline.
     if (!pipe_req_->empty()) {
@@ -1230,6 +1257,12 @@ private:
         ++perf_stats_.mshr_stalls;
         return;
       }
+      const bool secure = this->isSecure(core_req.hart_id);
+      if (needs_mshr && config_.mshr_quota_enable && VX_CFG_TWO_WORLD_ENABLED && !secure
+          && normal_mshr_occupancy_ >= (mshr_.capacity() - config_.secure_mshr_reservation)) {
+        ++perf_stats_.mshr_stalls;
+        return;
+      }
       // Any admitted request may become a write-miss root: the lazy queue
       // keeps room for every request already in the pipe.
       if (config_.lazy_fetch && !this->lazyRoom()) {
@@ -1329,6 +1362,7 @@ private:
       // stays out of this counter.
       if (!is_amo_passthru) {
         ++pending_mshr_size_;
+        if (!secure) ++pending_normal_mshr_size_;
         pipe_core_lines_.push_back({params_.addr_set_id(core_req.addr),
                                     params_.addr_tag(core_req.addr)});
       }
@@ -1996,6 +2030,7 @@ private:
             DT(3, this->name() << " mshr-defer: " << bank_req);
           }
           --pending_mshr_size_;
+          if (!this->isSecure(bank_req.hart_id)) --pending_normal_mshr_size_;
           this->pipeLineErase(set_id, addr_tag);
           pipe_req_->pop();
           return;
@@ -2008,6 +2043,7 @@ private:
           if (config_.repl_policy == Cache::PLRU)
             set.update_lru(hit_id);
           --pending_mshr_size_;
+          if (!this->isSecure(bank_req.hart_id)) --pending_normal_mshr_size_;
           this->pipeLineErase(set_id, addr_tag);
           pipe_req_->pop();
           return;
@@ -2145,6 +2181,7 @@ private:
       if (config_.repl_policy == Cache::PLRU)
         set.update_lru(hit_id);
       --pending_mshr_size_;
+      if (!this->isSecure(bank_req.hart_id)) --pending_normal_mshr_size_;
       this->pipeLineErase(set_id, addr_tag);
       pipe_req_->pop();
     } break;
@@ -2268,6 +2305,8 @@ private:
   MSHR mshr_;
   uint32_t pending_mshr_size_;
   uint32_t mshr_occupancy_;
+  uint32_t pending_normal_mshr_size_;
+  uint32_t normal_mshr_occupancy_;
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
   // {set, tag} of Core requests inside the pipe: their MSHR entries exist
   // only from pipe exit, so ordering checks against in-flight lines (the AMO

@@ -46,7 +46,7 @@ int main() {
   }
 
   constexpr uint64_t attacker_lines = MSHR_CT_ATTACK_TRIALS
-      * MSHR_CT_ATTACK_THREADS * MSHR_CT_MISSES_PER_THREAD;
+      * MSHR_CT_ATTACK_WARPS * MSHR_CT_ATTACK_THREADS * MSHR_CT_MISSES_PER_THREAD;
   std::array<uint64_t, MSHR_CT_SAMPLES> samples = {};
   kernel_arg_t args = {};
   RT_CHECK(vx_buffer_create(device, attacker_lines * VX_CFG_L2_LINE_SIZE,
@@ -69,7 +69,7 @@ int main() {
   li.args_size = sizeof(args);
   li.ndim = 1;
   li.grid_dim[0] = 2;
-  li.block_dim[0] = MSHR_CT_ATTACK_THREADS;
+  li.block_dim[0] = MSHR_CT_ATTACK_WARPS * MSHR_CT_ATTACK_THREADS;
   RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch));
   RT_CHECK(vx_enqueue_read(queue, samples.data(), results, 0, sizeof(samples), 1, &launch, &read));
   RT_CHECK(vx_event_wait_value(read, 1, VX_TIMEOUT_INFINITE));
@@ -87,16 +87,25 @@ int main() {
   for (auto value : attacked) std::cout << ' ' << value;
   std::cout << std::endl;
 
-  // A few cycles of noise are normal.  A two-entry pool with sixteen normal
-  // requests per trial should delay the secure miss by at least one pipeline
-  // round trip, comfortably above this margin.
+  // A few cycles of noise are normal.  Without the defense, a two-entry pool
+  // with sixty-four normal requests per trial must delay the secure miss. With
+  // its one-entry secure reservation enabled, the same pressure must stay
+  // within this margin of the quiet median.
   const bool cores_ok = (samples[MSHR_CT_DIAG_NORMAL_CORE] & 0xffffffffu) == 0
                      && (samples[MSHR_CT_DIAG_SECURE_CORE] & 0xffffffffu) == 1;
+#if VX_CFG_MSHR_QUOTA_ENABLED
+  if (!cores_ok || attacked_median > quiet_median + 8) {
+    std::cerr << "FAILED: secure MSHR reservation did not bound secure cold-miss latency"
+              << (cores_ok ? "" : " (CTAs did not run on cores 0/1)") << std::endl;
+    return 1;
+  }
+#else
   if (!cores_ok || attacked_median <= quiet_median + 8) {
     std::cerr << "FAILED: expected normal-world MSHR pressure to increase secure cold-miss latency"
               << (cores_ok ? "" : " (CTAs did not run on cores 0/1)") << std::endl;
     return 1;
   }
+#endif
 
   vx_event_release(read);
   vx_event_release(launch);
@@ -107,7 +116,11 @@ int main() {
   vx_buffer_release(attacker);
   vx_queue_release(queue);
   vx_device_release(device);
+#if VX_CFG_MSHR_QUOTA_ENABLED
+  std::cout << "PASSED! MSHR reservation protected the secure world." << std::endl;
+#else
   std::cout << "PASSED! MSHR exhaustion delayed the secure world." << std::endl;
+#endif
   return 0;
 #endif
 }

@@ -12,6 +12,12 @@ VX_CFG_SECURE_CORE_MASK = 2
 VX_CFG_CACHE_WAY_MASK_ENABLE = false
 VX_CFG_SECURE_L2_WAY_MASK = 240
 VX_CFG_SECURE_L3_WAY_MASK = 240
+# Reserve MSHR entries per shared-cache bank for secure-world requests.  A
+# normal request may use only the remaining entries; secure requests may use
+# any free entry.  The feature remains opt-in like the way-mask defense.
+VX_CFG_MSHR_QUOTA_ENABLE = false
+VX_CFG_SECURE_L2_MSHR_RESERVATION = "expr: ($VX_CFG_L2_MSHR_SIZE + 1) // 2"
+VX_CFG_SECURE_L3_MSHR_RESERVATION = "expr: ($VX_CFG_L3_MSHR_SIZE + 1) // 2"
 
 VX_CFG_RESET_DELAY = 8
 
